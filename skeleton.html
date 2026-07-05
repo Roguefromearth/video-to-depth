@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Video → 3D Skeleton</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 4px; }
+  input[type="range"] { accent-color: #22d3ee; }
+</style>
+</head>
+<body class="bg-zinc-950 text-zinc-200 h-screen overflow-hidden font-sans">
+
+<div class="flex h-full">
+
+  <!-- ============ LEFT PANEL ============ -->
+  <aside class="w-[380px] shrink-0 border-r border-zinc-800 flex flex-col overflow-y-auto">
+    <header class="p-4 border-b border-zinc-800">
+      <div class="flex items-center justify-between">
+        <h1 class="text-lg font-semibold text-white">Video &rarr; 3D Skeleton</h1>
+        <a href="index.html" class="text-[11px] text-zinc-500 hover:text-cyan-400">Depth Map tool &rarr;</a>
+      </div>
+      <p class="text-xs text-zinc-500 mt-1">MediaPipe Pose + Three.js &mdash; extract, animate &amp; export skeletal motion</p>
+      <p id="modelStatus" class="text-xs mt-2 text-amber-400">Loading pose model&hellip;</p>
+    </header>
+
+    <!-- Upload -->
+    <section class="p-4 border-b border-zinc-800">
+      <label id="dropZone" for="fileInput"
+        class="block cursor-pointer rounded-lg border-2 border-dashed border-zinc-700 hover:border-cyan-500 hover:bg-zinc-900 transition-colors p-6 text-center">
+        <div class="text-3xl mb-1">🎞️</div>
+        <div class="text-sm font-medium">Drop an MP4 here or click to browse</div>
+        <div class="text-xs text-zinc-500 mt-1">MP4 / WebM / MOV (browser-decodable)</div>
+      </label>
+      <input id="fileInput" type="file" accept="video/*" class="hidden" />
+      <div id="fileName" class="text-xs text-cyan-400 mt-2 truncate"></div>
+    </section>
+
+    <!-- Video preview -->
+    <section class="p-4 border-b border-zinc-800">
+      <div class="relative rounded-lg overflow-hidden bg-black aspect-video">
+        <video id="video" class="w-full h-full object-contain" muted playsinline></video>
+        <canvas id="overlay" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+        <div id="videoPlaceholder" class="absolute inset-0 flex items-center justify-center text-xs text-zinc-600">No video loaded</div>
+      </div>
+
+      <button id="analyzeBtn" disabled
+        class="mt-3 w-full py-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:bg-zinc-800 disabled:text-zinc-600 text-white text-sm font-semibold transition-colors">
+        Analyze Video
+      </button>
+
+      <div id="progressWrap" class="mt-3 hidden">
+        <div class="flex justify-between text-xs text-zinc-400 mb-1">
+          <span id="progressLabel">Analyzing&hellip;</span>
+          <span id="progressPct">0%</span>
+        </div>
+        <div class="h-2 rounded bg-zinc-800 overflow-hidden">
+          <div id="progressBar" class="h-full bg-cyan-500 transition-all" style="width:0%"></div>
+        </div>
+      </div>
+
+      <div id="stats" class="mt-3 grid grid-cols-3 gap-2 text-center hidden">
+        <div class="bg-zinc-900 rounded p-2"><div id="statFrames" class="text-sm font-semibold text-white">0</div><div class="text-[10px] text-zinc-500">frames tracked</div></div>
+        <div class="bg-zinc-900 rounded p-2"><div id="statDuration" class="text-sm font-semibold text-white">0s</div><div class="text-[10px] text-zinc-500">duration</div></div>
+        <div class="bg-zinc-900 rounded p-2"><div id="statFps" class="text-sm font-semibold text-white">0</div><div class="text-[10px] text-zinc-500">avg fps</div></div>
+      </div>
+    </section>
+
+    <!-- Playback -->
+    <section id="playbackSection" class="p-4 border-b border-zinc-800 opacity-40 pointer-events-none">
+      <h2 class="text-xs font-semibold uppercase tracking-wide text-zinc-500 mb-2">3D Playback</h2>
+      <div class="flex items-center gap-2">
+        <button id="playBtn" class="w-10 h-10 shrink-0 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white text-sm">▶</button>
+        <input id="timeline" type="range" min="0" max="0" value="0" step="1" class="flex-1" />
+      </div>
+      <div class="flex justify-between text-xs text-zinc-500 mt-1">
+        <span id="timeCurrent">0.00s</span>
+        <span id="timeTotal">0.00s</span>
+      </div>
+      <div class="flex items-center gap-3 mt-3 text-xs">
+        <label class="flex items-center gap-1.5"><input id="loopChk" type="checkbox" checked class="accent-cyan-500" /> Loop</label>
+        <label class="flex items-center gap-1.5"><input id="trailChk" type="checkbox" checked class="accent-cyan-500" /> Motion trail</label>
+        <label class="flex items-center gap-1.5 ml-auto">Speed
+          <select id="speedSel" class="bg-zinc-800 rounded px-1.5 py-0.5">
+            <option>0.25</option><option>0.5</option><option selected>1</option><option>2</option>
+          </select>&times;
+        </label>
+      </div>
+    </section>
+
+    <!-- Export -->
+    <section id="exportSection" class="p-4 border-b border-zinc-800 opacity-40 pointer-events-none">
+      <h2 class="text-xs font-semibold uppercase tracking-wide text-zinc-500 mb-2">Export Tracked Motion</h2>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="exportJson" class="py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm font-medium">JSON</button>
+        <button id="exportCsv" class="py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm font-medium">CSV</button>
+      </div>
+      <button id="exportMp4" class="mt-2 w-full py-2 rounded-lg bg-cyan-700 hover:bg-cyan-600 disabled:bg-zinc-800 disabled:text-zinc-500 text-white text-sm font-medium transition-colors">MP4 Video</button>
+      <p class="text-[11px] text-zinc-500 mt-2">JSON/CSV: per-frame world coordinates (meters, hip-centered) for all 33 landmarks, plus normalized image coordinates and visibility. MP4: the 3D skeleton animation rendered at 1280&times;720, 30 fps.</p>
+    </section>
+
+    <footer class="p-4 text-[11px] text-zinc-600 mt-auto">
+      Drag to orbit &middot; scroll to zoom &middot; right-drag to pan. All processing runs locally in your browser &mdash; no video is uploaded anywhere.
+    </footer>
+  </aside>
+
+  <!-- ============ 3D VIEWPORT ============ -->
+  <main id="viewport" class="flex-1 relative">
+    <div id="viewportHint" class="absolute top-4 left-1/2 -translate-x-1/2 text-xs text-zinc-500 bg-zinc-900/80 rounded-full px-4 py-1.5 z-10">
+      Load a video and click <span class="text-cyan-400 font-medium">Analyze</span> to see the live skeleton
+    </div>
+  </main>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { PoseLandmarker, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+
+/* ─────────────────────────── Constants ─────────────────────────── */
+
+const LANDMARK_NAMES = [
+  'nose','left_eye_inner','left_eye','left_eye_outer','right_eye_inner','right_eye','right_eye_outer',
+  'left_ear','right_ear','mouth_left','mouth_right',
+  'left_shoulder','right_shoulder','left_elbow','right_elbow','left_wrist','right_wrist',
+  'left_pinky','right_pinky','left_index','right_index','left_thumb','right_thumb',
+  'left_hip','right_hip','left_knee','right_knee','left_ankle','right_ankle',
+  'left_heel','right_heel','left_foot_index','right_foot_index'
+];
+
+// Bone connections (MediaPipe Pose topology)
+const CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,7],[0,4],[4,5],[5,6],[6,8],[9,10],
+  [11,12],[11,13],[13,15],[15,17],[15,19],[15,21],[17,19],
+  [12,14],[14,16],[16,18],[16,20],[16,22],[18,20],
+  [11,23],[12,24],[23,24],
+  [23,25],[25,27],[27,29],[27,31],[29,31],
+  [24,26],[26,28],[28,30],[28,32],[30,32]
+];
+
+/* ─────────────────────────── State ─────────────────────────── */
+
+let landmarker = null;
+let frames = [];            // [{ t, world:[[x,y,z],...], image:[[x,y,z,vis],...] }]
+let analyzing = false;
+let exporting = false;      // true while the offline MP4 render owns the renderer
+let playing = false;
+let playClock = 0;          // playback position in seconds
+let lastRafTime = null;
+let currentFrameIdx = 0;
+let videoFile = null;
+
+const $ = id => document.getElementById(id);
+const video = $('video');
+const overlay = $('overlay');
+const octx = overlay.getContext('2d');
+
+/* ─────────────────────────── Three.js scene ─────────────────────────── */
+
+const viewport = $('viewport');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0a0c);
+scene.fog = new THREE.Fog(0x0a0a0c, 6, 14);
+
+const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 100);
+camera.position.set(1.6, 1.2, 2.6);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+viewport.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.9, 0);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x223344, 1.2));
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+dirLight.position.set(2, 4, 3);
+scene.add(dirLight);
+
+const grid = new THREE.GridHelper(8, 32, 0x2dd4bf, 0x27272a);
+grid.material.transparent = true;
+grid.material.opacity = 0.35;
+scene.add(grid);
+
+// 33 joint spheres
+const jointGeo = new THREE.SphereGeometry(0.022, 16, 12);
+const jointMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0e7490, emissiveIntensity: 0.6 });
+const headMat  = new THREE.MeshStandardMaterial({ color: 0xf472b6, emissive: 0x9d174d, emissiveIntensity: 0.6 });
+const joints = LANDMARK_NAMES.map((_, i) => {
+  const m = new THREE.Mesh(jointGeo, i <= 10 ? headMat : jointMat);
+  m.visible = false;
+  scene.add(m);
+  return m;
+});
+
+// Bones as line segments (one buffer, updated per frame)
+const bonePositions = new Float32Array(CONNECTIONS.length * 2 * 3);
+const boneGeo = new THREE.BufferGeometry();
+boneGeo.setAttribute('position', new THREE.BufferAttribute(bonePositions, 3));
+const bones = new THREE.LineSegments(boneGeo, new THREE.LineBasicMaterial({ color: 0xa5f3fc }));
+bones.visible = false;
+scene.add(bones);
+
+// Motion trail of the hip center
+const trailGeo = new THREE.BufferGeometry();
+const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.7 }));
+scene.add(trail);
+
+let vpW = 0, vpH = 0;
+function resizeViewport() {
+  const w = viewport.clientWidth, h = viewport.clientHeight;
+  if (w === 0 || h === 0 || (w === vpW && h === vpH)) return;
+  vpW = w; vpH = h;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+new ResizeObserver(resizeViewport).observe(viewport);
+resizeViewport();
+
+// MediaPipe world coords: meters, origin at hip center, +x right, +y DOWN, +z toward camera.
+// Map into Three.js (y up, z toward viewer) and lift so the figure stands on the grid.
+const Y_LIFT = 0.95;
+function toScene(p) {
+  return [p[0], -p[1] + Y_LIFT, -p[2]];
+}
+
+function updateSkeleton(frame) {
+  const w = frame.world;
+  for (let i = 0; i < joints.length; i++) {
+    const [x, y, z] = toScene(w[i]);
+    joints[i].position.set(x, y, z);
+    joints[i].visible = true;
+  }
+  let k = 0;
+  for (const [a, b] of CONNECTIONS) {
+    const pa = toScene(w[a]), pb = toScene(w[b]);
+    bonePositions[k++] = pa[0]; bonePositions[k++] = pa[1]; bonePositions[k++] = pa[2];
+    bonePositions[k++] = pb[0]; bonePositions[k++] = pb[1]; bonePositions[k++] = pb[2];
+  }
+  boneGeo.attributes.position.needsUpdate = true;
+  boneGeo.computeBoundingSphere();
+  bones.visible = true;
+}
+
+function rebuildTrail() {
+  // Hip-center path across all tracked frames (world coords are hip-centered,
+  // so use the normalized image position of the hip mid-point to show travel across the frame)
+  const pts = frames.map(f => {
+    const lh = f.image[23], rh = f.image[24];
+    const cx = (lh[0] + rh[0]) / 2, cy = (lh[1] + rh[1]) / 2;
+    // Spread the image-space path onto the ground plane: x across, z with depth estimate
+    return new THREE.Vector3((cx - 0.5) * 3, 0.02, (cy - 0.5) * 3);
+  });
+  trailGeo.setFromPoints(pts);
+}
+
+/* ─────────────────────────── Pose model ─────────────────────────── */
+
+(async () => {
+  try {
+    const vision = await FilesetResolver.forVisionTasks(
+      'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+    );
+    landmarker = await PoseLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+        delegate: 'GPU'
+      },
+      runningMode: 'VIDEO',
+      numPoses: 1
+    });
+    $('modelStatus').textContent = 'Pose model ready ✓';
+    $('modelStatus').className = 'text-xs mt-2 text-emerald-400';
+    updateAnalyzeButton();
+  } catch (err) {
+    console.error(err);
+    $('modelStatus').textContent = 'Failed to load pose model — check your internet connection and reload.';
+    $('modelStatus').className = 'text-xs mt-2 text-red-400';
+  }
+})();
+
+/* ─────────────────────────── Upload ─────────────────────────── */
+
+const dropZone = $('dropZone');
+$('fileInput').addEventListener('change', e => { if (e.target.files[0]) loadVideo(e.target.files[0]); });
+['dragover', 'dragenter'].forEach(ev => dropZone.addEventListener(ev, e => {
+  e.preventDefault();
+  dropZone.classList.add('border-cyan-500', 'bg-zinc-900');
+}));
+['dragleave', 'drop'].forEach(ev => dropZone.addEventListener(ev, e => {
+  e.preventDefault();
+  dropZone.classList.remove('border-cyan-500', 'bg-zinc-900');
+}));
+dropZone.addEventListener('drop', e => {
+  const f = e.dataTransfer.files[0];
+  if (f && f.type.startsWith('video/')) loadVideo(f);
+});
+
+function loadVideo(file) {
+  videoFile = file;
+  video.src = URL.createObjectURL(file);
+  $('fileName').textContent = file.name;
+  $('videoPlaceholder').classList.add('hidden');
+  frames = [];
+  setResultsEnabled(false);
+  $('stats').classList.add('hidden');
+  video.addEventListener('loadedmetadata', () => {
+    overlay.width = video.videoWidth;
+    overlay.height = video.videoHeight;
+    updateAnalyzeButton();
+  }, { once: true });
+}
+
+function updateAnalyzeButton() {
+  $('analyzeBtn').disabled = !(landmarker && videoFile) || analyzing;
+}
+
+/* ─────────────────────────── Analysis ─────────────────────────── */
+
+$('analyzeBtn').addEventListener('click', () => analyzing ? stopAnalysis() : startAnalysis());
+
+async function startAnalysis() {
+  analyzing = true;
+  playing = false;
+  frames = [];
+  trailGeo.setFromPoints([]);
+  $('analyzeBtn').textContent = 'Stop Analysis';
+  $('progressWrap').classList.remove('hidden');
+  $('viewportHint').classList.add('hidden');
+  setResultsEnabled(false);
+
+  video.currentTime = 0;
+  video.playbackRate = 1;
+  await video.play();
+
+  let lastTs = -1;
+  const onFrame = (_now, meta) => {
+    if (!analyzing) return;
+    const tsMs = Math.round(meta.mediaTime * 1000);
+    if (tsMs > lastTs) {                       // detectForVideo needs monotonic timestamps
+      lastTs = tsMs;
+      const res = landmarker.detectForVideo(video, tsMs);
+      if (res.worldLandmarks && res.worldLandmarks[0]) {
+        const world = res.worldLandmarks[0].map(p => [p.x, p.y, p.z]);
+        const image = res.landmarks[0].map(p => [p.x, p.y, p.z, p.visibility ?? 0]);
+        frames.push({ t: meta.mediaTime, world, image });
+        updateSkeleton(frames[frames.length - 1]);
+        drawOverlay(image);
+      } else {
+        octx.clearRect(0, 0, overlay.width, overlay.height);
+      }
+      const pct = video.duration ? (meta.mediaTime / video.duration) * 100 : 0;
+      $('progressBar').style.width = pct + '%';
+      $('progressPct').textContent = Math.round(pct) + '%';
+      $('progressLabel').textContent = `Analyzing… ${frames.length} frames tracked`;
+    }
+    video.requestVideoFrameCallback(onFrame);
+  };
+  video.requestVideoFrameCallback(onFrame);
+  video.onended = () => { if (analyzing) stopAnalysis(); };
+}
+
+function stopAnalysis() {
+  analyzing = false;
+  video.pause();
+  video.onended = null;
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+  $('analyzeBtn').textContent = 'Re-analyze Video';
+  updateAnalyzeButton();
+  $('progressLabel').textContent = 'Done';
+  $('progressBar').style.width = '100%';
+  $('progressPct').textContent = '100%';
+
+  if (frames.length === 0) {
+    $('progressLabel').textContent = 'No pose detected in this video';
+    return;
+  }
+  finalizeResults();
+}
+
+function finalizeResults() {
+  const dur = frames[frames.length - 1].t - frames[0].t;
+  $('statFrames').textContent = frames.length;
+  $('statDuration').textContent = dur.toFixed(1) + 's';
+  $('statFps').textContent = dur > 0 ? (frames.length / dur).toFixed(1) : '—';
+  $('stats').classList.remove('hidden');
+
+  $('timeline').max = frames.length - 1;
+  $('timeTotal').textContent = dur.toFixed(2) + 's';
+  rebuildTrail();
+  setResultsEnabled(true);
+  setPlaybackFrame(0);
+  startPlayback();
+}
+
+function drawOverlay(image) {
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+  octx.strokeStyle = 'rgba(34,211,238,0.8)';
+  octx.lineWidth = Math.max(2, overlay.width / 480);
+  for (const [a, b] of CONNECTIONS) {
+    octx.beginPath();
+    octx.moveTo(image[a][0] * overlay.width, image[a][1] * overlay.height);
+    octx.lineTo(image[b][0] * overlay.width, image[b][1] * overlay.height);
+    octx.stroke();
+  }
+  octx.fillStyle = '#f472b6';
+  const r = Math.max(3, overlay.width / 320);
+  for (const p of image) {
+    octx.beginPath();
+    octx.arc(p[0] * overlay.width, p[1] * overlay.height, r, 0, Math.PI * 2);
+    octx.fill();
+  }
+}
+
+/* ─────────────────────────── Playback ─────────────────────────── */
+
+function setResultsEnabled(on) {
+  for (const id of ['playbackSection', 'exportSection']) {
+    $(id).classList.toggle('opacity-40', !on);
+    $(id).classList.toggle('pointer-events-none', !on);
+  }
+}
+
+function setPlaybackFrame(idx) {
+  currentFrameIdx = Math.max(0, Math.min(idx, frames.length - 1));
+  const f = frames[currentFrameIdx];
+  updateSkeleton(f);
+  playClock = f.t - frames[0].t;
+  $('timeline').value = currentFrameIdx;
+  $('timeCurrent').textContent = playClock.toFixed(2) + 's';
+}
+
+function frameIndexAt(time) {  // binary search for last frame with t-offset <= time
+  const t0 = frames[0].t;
+  let lo = 0, hi = frames.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (frames[mid].t - t0 <= time) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
+function startPlayback() {
+  if (!frames.length) return;
+  playing = true;
+  lastRafTime = null;
+  $('playBtn').textContent = '⏸';
+}
+function pausePlayback() {
+  playing = false;
+  $('playBtn').textContent = '▶';
+}
+
+$('playBtn').addEventListener('click', () => playing ? pausePlayback() : startPlayback());
+$('timeline').addEventListener('input', e => {
+  pausePlayback();
+  setPlaybackFrame(parseInt(e.target.value, 10));
+});
+$('trailChk').addEventListener('change', e => { trail.visible = e.target.checked; });
+
+/* ─────────────────────────── Render loop ─────────────────────────── */
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  if (exporting) return;   // offline MP4 render owns the renderer while exporting
+  resizeViewport();   // self-heal if a ResizeObserver notification was missed during startup
+  if (playing && frames.length && !analyzing) {
+    if (lastRafTime !== null) {
+      const speed = parseFloat($('speedSel').value);
+      playClock += ((now - lastRafTime) / 1000) * speed;
+      const total = frames[frames.length - 1].t - frames[0].t;
+      if (playClock > total) {
+        if ($('loopChk').checked) playClock = 0;
+        else { playClock = total; pausePlayback(); }
+      }
+      const idx = frameIndexAt(playClock);
+      if (idx !== currentFrameIdx) {
+        currentFrameIdx = idx;
+        updateSkeleton(frames[idx]);
+        $('timeline').value = idx;
+      }
+      $('timeCurrent').textContent = playClock.toFixed(2) + 's';
+    }
+    lastRafTime = now;
+  } else {
+    lastRafTime = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(animate);
+
+/* ─────────────────────────── Export ─────────────────────────── */
+
+function download(name, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+const baseName = () => (videoFile ? videoFile.name.replace(/\.[^.]+$/, '') : 'skeleton');
+
+$('exportJson').addEventListener('click', () => {
+  if (!frames.length) return;
+  const payload = {
+    source: videoFile ? videoFile.name : null,
+    exportedAt: new Date().toISOString(),
+    coordinateSystem: {
+      world: 'meters, origin at hip center, +x right, +y down, +z toward camera (MediaPipe world landmarks)',
+      image: 'normalized [0..1] video coordinates with relative depth z and visibility score'
+    },
+    landmarkNames: LANDMARK_NAMES,
+    connections: CONNECTIONS,
+    frameCount: frames.length,
+    frames: frames.map(f => ({
+      time: +f.t.toFixed(4),
+      world: f.world.map(p => p.map(v => +v.toFixed(4))),
+      image: f.image.map(p => p.map(v => +v.toFixed(4)))
+    }))
+  };
+  download(baseName() + '_skeleton.json', new Blob([JSON.stringify(payload)], { type: 'application/json' }));
+});
+
+$('exportCsv').addEventListener('click', () => {
+  if (!frames.length) return;
+  const rows = ['frame,time,landmark,name,world_x,world_y,world_z,image_x,image_y,image_z,visibility'];
+  frames.forEach((f, fi) => {
+    for (let i = 0; i < LANDMARK_NAMES.length; i++) {
+      const w = f.world[i], im = f.image[i];
+      rows.push([fi, f.t.toFixed(4), i, LANDMARK_NAMES[i],
+        w[0].toFixed(4), w[1].toFixed(4), w[2].toFixed(4),
+        im[0].toFixed(4), im[1].toFixed(4), im[2].toFixed(4), im[3].toFixed(3)
+      ].join(','));
+    }
+  });
+  download(baseName() + '_skeleton.csv', new Blob([rows.join('\n')], { type: 'text/csv' }));
+});
+
+/* ── MP4 export: offline render of the 3D skeleton at fixed fps via WebCodecs ── */
+
+const MP4_W = 1280, MP4_H = 720, MP4_FPS = 30;
+
+// Yield to the event loop without requestAnimationFrame/setTimeout — those are
+// paused or heavily throttled in background tabs, which would stall the export.
+const yieldTask = () => new Promise(r => {
+  const mc = new MessageChannel();
+  mc.port1.onmessage = () => r();
+  mc.port2.postMessage(null);
+});
+
+$('exportMp4').addEventListener('click', exportMp4);
+
+async function exportMp4() {
+  if (!frames.length || exporting || analyzing) return;
+  const btn = $('exportMp4');
+  if (!('VideoEncoder' in window)) return exportVideoFallback(btn);
+
+  exporting = true;
+  pausePlayback();
+  btn.disabled = true;
+  let encoderFailed = null;
+  try {
+    btn.textContent = 'Loading encoder…';
+    const { Muxer, ArrayBufferTarget } = await import('https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.5/+esm');
+
+    const total = frames[frames.length - 1].t - frames[0].t;
+    const frameCount = Math.max(1, Math.round(total * MP4_FPS)) + 1;
+
+    const muxer = new Muxer({
+      target: new ArrayBufferTarget(),
+      video: { codec: 'avc', width: MP4_W, height: MP4_H },
+      fastStart: 'in-memory'
+    });
+    const encoder = new VideoEncoder({
+      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+      error: e => { encoderFailed = e; }
+    });
+    encoder.configure({
+      codec: 'avc1.42001f',           // H.264 baseline, level 3.1 (≤720p30)
+      width: MP4_W, height: MP4_H,
+      bitrate: 6_000_000,
+      framerate: MP4_FPS
+    });
+
+    renderer.setPixelRatio(1);
+    renderer.setSize(MP4_W, MP4_H, false);
+    camera.aspect = MP4_W / MP4_H;
+    camera.updateProjectionMatrix();
+
+    for (let i = 0; i < frameCount; i++) {
+      if (encoderFailed) throw encoderFailed;
+      const t = Math.min(i / MP4_FPS, total);
+      updateSkeleton(frames[frameIndexAt(t)]);
+      renderer.render(scene, camera);
+      // Capture synchronously after render, before any await, while the WebGL buffer is intact
+      const vf = new VideoFrame(renderer.domElement, {
+        timestamp: Math.round(i * 1e6 / MP4_FPS),
+        duration: Math.round(1e6 / MP4_FPS)
+      });
+      encoder.encode(vf, { keyFrame: i % (MP4_FPS * 2) === 0 });
+      vf.close();
+      while (encoder.encodeQueueSize > 8) await yieldTask();
+      if (i % 10 === 0) {
+        btn.textContent = `Rendering… ${Math.round((i / frameCount) * 100)}%`;
+        await yieldTask();
+      }
+    }
+
+    btn.textContent = 'Finishing encode…';
+    await encoder.flush();
+    if (encoderFailed) throw encoderFailed;
+    muxer.finalize();
+    const blob = new Blob([muxer.target.buffer], { type: 'video/mp4' });
+    download(baseName() + '_skeleton.mp4', blob);
+    return blob.size;
+  } catch (err) {
+    console.error('MP4 export failed:', err);
+    alert('MP4 export failed: ' + (err && err.message ? err.message : err));
+  } finally {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    camera.aspect = viewport.clientWidth / viewport.clientHeight;
+    camera.updateProjectionMatrix();
+    vpW = vpH = 0;            // force the viewport resize guard to restore the canvas
+    exporting = false;
+    resizeViewport();
+    if (frames.length) setPlaybackFrame(currentFrameIdx);
+    btn.textContent = 'MP4 Video';
+    btn.disabled = false;
+  }
+}
+
+// Browsers without WebCodecs: record the canvas in real time (WebM/MP4 per browser support)
+function exportVideoFallback(btn) {
+  const mime = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm']
+    .find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+  if (!mime) return alert('This browser supports neither WebCodecs nor MediaRecorder — video export is unavailable.');
+  const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+  const rec = new MediaRecorder(renderer.domElement.captureStream(MP4_FPS), {
+    mimeType: mime, videoBitsPerSecond: 6_000_000
+  });
+  const chunks = [];
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  rec.onstop = () => {
+    download(`${baseName()}_skeleton.${ext}`, new Blob(chunks, { type: mime }));
+    btn.textContent = 'MP4 Video';
+    btn.disabled = false;
+  };
+  btn.disabled = true;
+  btn.textContent = 'Recording…';
+  $('speedSel').value = '1';
+  setPlaybackFrame(0);
+  startPlayback();
+  rec.start();
+  const total = frames[frames.length - 1].t - frames[0].t;
+  setTimeout(() => { rec.stop(); pausePlayback(); }, total * 1000 + 300);
+}
+
+// Minimal debug hook for automated testing (inject synthetic frames, drive export)
+window.__skeletonApp = {
+  injectFrames: f => { frames = f; finalizeResults(); pausePlayback(); },
+  exportMp4
+};
+</script>
+</body>
+</html>

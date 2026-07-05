@@ -4,22 +4,22 @@ Two browser-based video analysis tools in plain HTML + JavaScript — no backend
 
 | Tool | File | What it does |
 |------|------|--------------|
-| **3D Skeleton** | [`index.html`](index.html) | Upload a video → MediaPipe Pose extracts 3D skeletal coordinates (33 landmarks) per frame → live 3D stick-figure animation in Three.js → export the motion as **JSON**, **CSV**, or a rendered **MP4** |
-| **Depth Map** | [`depth.html`](depth.html) | Upload a video → Depth Anything V2 estimates per-frame depth → live side-by-side preview with selectable colormaps → download the depth video as **MP4** |
+| **Depth Map** | [`index.html`](index.html) (site root) | Upload a video → Depth Anything V2 estimates per-frame depth → live side-by-side preview with selectable colormaps → download the depth video as **MP4** |
+| **3D Skeleton** | [`skeleton.html`](skeleton.html) | Upload a video → MediaPipe Pose extracts 3D skeletal coordinates (33 landmarks) per frame → live 3D stick-figure animation in Three.js → export the motion as **JSON**, **CSV**, or a rendered **MP4** |
 
 ## Features
 
-**3D Skeleton (`index.html`)**
-- MediaPipe `PoseLandmarker` (lite) — world coordinates in meters, hip-centered, for all 33 landmarks
-- Live 2D overlay on the video during analysis + real-time 3D stick figure (joint spheres, bone lines, motion trail)
-- Playback with timeline scrubbing, loop, and 0.25–2× speed
-- Exports: JSON (with landmark names, bone topology, coordinate-system docs), CSV (one row per frame per landmark), MP4 (offline-rendered 3D animation, 1280×720 @ 30 fps)
-
-**Depth Map (`depth.html`)**
+**Depth Map (`index.html`)**
 - Depth Anything V2 Small via Transformers.js — WebGPU-accelerated, WASM fallback
 - Grayscale / Turbo / Inferno colormaps, invert toggle, selectable output frame rate (10–30 fps)
 - Temporally smoothed depth normalization to avoid frame-to-frame flicker
 - Streaming H.264 encode (WebCodecs + mp4-muxer) — flat memory usage regardless of clip length; Stop keeps a downloadable partial result
+
+**3D Skeleton (`skeleton.html`)**
+- MediaPipe `PoseLandmarker` (lite) — world coordinates in meters, hip-centered, for all 33 landmarks
+- Live 2D overlay on the video during analysis + real-time 3D stick figure (joint spheres, bone lines, motion trail)
+- Playback with timeline scrubbing, loop, and 0.25–2× speed
+- Exports: JSON (with landmark names, bone topology, coordinate-system docs), CSV (one row per frame per landmark), MP4 (offline-rendered 3D animation, 1280×720 @ 30 fps)
 
 ## Run locally
 
